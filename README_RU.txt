@@ -1,0 +1,1 @@
+В GitHub загрузите clicker.py, clicker.ico, requirements.txt и .github/workflows/build.yml. Затем Actions → Build Clicker EXE → Run workflow. Скачайте Artifact Clicker-Windows. Готовая программа называется Clicker.exe.\n
