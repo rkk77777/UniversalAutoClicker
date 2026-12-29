@@ -65,7 +65,7 @@ class App:
         self.page_snow=[]
         for page in self.pages.values():
             canvas=tk.Canvas(page,bg="#101820",highlightthickness=0)
-            canvas.place(x=0,y=0,relwidth=1,relheight=1); canvas.lower()
+            canvas.place(x=0,y=0,relwidth=1,relheight=1); canvas.tk.call("lower", canvas._w)
             self.page_snow.append((canvas,[]))
         self.draw_page_snow(); self.r.after(55,self.animate_page_snow)
         self.build_auto(); self.build_macro(); self.build_settings(); self.page("auto")
