@@ -1,5 +1,5 @@
 import tkinter as tk
-from tkinter import ttk, messagebox
+from tkinter import ttk, messagebox, filedialog
 from pathlib import Path
 import os, sys, json, time, threading
 from pynput import keyboard, mouse
@@ -17,7 +17,8 @@ class App:
         self.k=keyboard.Controller(); self.m=mouse.Controller()
         self.data=self.load(); self.capture=None; self.capture_keys=set(); self.pressed=set()
         self.running={}; self.stop_events={}; self.recording=False; self.playing=False
-        self.macro_stop_event=threading.Event()
+        self.macro_stop_event=threading.Event(); self.macro_pause_event=threading.Event(); self.macro_pause_event.set()
+        self.macro_runs=0; self.space_stars=[]
         self.events=[]; self.start_t=0; self.last_move=0
         self.vars={}; self.binds={}; self.status={}
         self.kl=keyboard.Listener(on_press=self.key_down,on_release=self.key_up); self.kl.start()
@@ -47,15 +48,42 @@ class App:
 
     def build(self):
         self.left=tk.Frame(self.r,bg="#111",width=180); self.left.pack(side="left",fill="y"); self.left.pack_propagate(False)
-        tk.Label(self.left,text="◉  CLICKER",bg="#111",fg="white",font=("Segoe UI",18,"bold")).pack(pady=28)
+        tk.Label(self.left,text="✦  CLICKER",bg="#111",fg="white",font=("Segoe UI",17,"bold")).pack(pady=28)
         self.pages={}
-        for key,label in [("auto","Автокликер"),("macro","Макросы"),("settings","Settings")]:
+        for key,label in [("auto","Автокликер"),("macro","Макросы"),("settings","Настройки")]:
             tk.Button(self.left,text=label,command=lambda x=key:self.page(x),bg="#242424",fg="white",activebackground="#444",relief="flat",font=("Segoe UI",11),anchor="w",padx=20).pack(fill="x",padx=12,pady=5,ipady=9)
         self.body=tk.Frame(self.r,bg="#080808"); self.body.pack(side="left",fill="both",expand=True,padx=22,pady=18)
+        self.build_space_header()
         self.auto=self.newpage("auto","Автокликер","Настрой функции и сохрани параметры. Запуск — назначенным биндом.")
         self.macro=self.newpage("macro","Макросы","Запись мыши и клавиатуры с последующим воспроизведением.")
         self.settings=self.newpage("settings","Settings","Настройки приложения.")
         self.build_auto(); self.build_macro(); self.build_settings(); self.page("auto")
+
+    def build_space_header(self):
+        self.space=tk.Canvas(self.body,height=62,bg="#080d20",highlightthickness=1,highlightbackground="#26345b")
+        self.space.pack(fill="x",pady=(0,12))
+        self.space.create_text(18,30,anchor="w",text="✦  ORBITAL CONTROL",fill="#dce8ff",font=("Segoe UI",15,"bold"),tags="brand")
+        self.space_stars=[]
+        import random
+        for _ in range(46):
+            x=random.randint(5,850); y=random.randint(4,58); r=random.choice([1,1,1,2])item=self.space.create_oval(x-r,y-r,x+r,y+r,fill=random.choice(["#8298d8","#d9e5ff","#6378b8"]),outline="")
+            self.space_stars.append((item,x,y,r,random.choice([1,2,3])))
+        self.space.create_oval(760,-32,835,43,fill="#293d70",outline="#627cb9",width=2,tags="planet")
+        self.space.create_oval(778,-14,853,61,outline="#a6b8e8",width=2,tags="planet")
+        self.space.after(90,self.animate_space)
+
+    def animate_space(self):
+        if not self.r.winfo_exists(): return
+        w=max(300,self.space.winfo_width())
+        updated=[]
+        for item,x,y,r,speed in self.space_stars:
+            x+=speed
+            if x>w+3: x=-3
+            self.space.coords(item,x-r,y-r,x+r,y+r)
+            self.space.itemconfigure(item,fill="#ffffff" if int(time.time()*3+item)%5==0 else "#8298d8")
+            updated.append((item,x,y,r,speed))
+        self.space_stars=updated
+        self.space.after(90,self.animate_space)
 
     def newpage(self,k,title,sub):
         f=tk.Frame(self.body,bg="#080808"); self.pages[k]=f
@@ -104,8 +132,7 @@ class App:
         tk.Label(b,text="Интервал (ч / мин / сек / мс)",bg="#151515",fg="#aaa").pack(anchor="w",pady=(8,0))
         self.vars["tap"]={"key":self.tapkey,"interval":self.times(b,[0,0,1,0])}
         self.bindrow(b,"tap","Бинд запуска"); self.statrow(b,"tap")
-        b=self.section(p,"Периодическое зажатие")
-        self.holdkey=tk.StringVar(value="w"); tk.Label(b,text="Клавиша",bg="#151515",fg="#ddd").pack(side="left"); self.entry(b,self.holdkey,10)
+        b=self.section(p,"Периодическое зажатие")self.holdkey=tk.StringVar(value="w"); tk.Label(b,text="Клавиша",bg="#151515",fg="#ddd").pack(side="left"); self.entry(b,self.holdkey,10)
         tk.Label(b,text="Повторять каждые (ч / мин / сек / мс)",bg="#151515",fg="#aaa").pack(anchor="w",pady=(8,0))
         iv=self.times(b,[0,0,5,0])
         tk.Label(b,text="Длительность зажатия (ч / мин / сек / мс)",bg="#151515",fg="#aaa").pack(anchor="w",pady=(6,0))
@@ -130,18 +157,27 @@ class App:
         tk.Checkbutton(b,text="Повторять макрос циклически",variable=self.repeat,bg="#151515",fg="white",selectcolor="#080808",activebackground="#151515").pack(anchor="w")
         tk.Label(b,text="Пауза между повторами (ч / мин / сек / мс)",bg="#151515",fg="#aaa").pack(anchor="w",pady=(8,0))
         self.vars["macro"]={"delay":self.times(b,[0,0,0,0])}
-        row=tk.Frame(p,bg="#080808"); row.pack(fill="x",pady=8)
+        controls=tk.Frame(p,bg="#080808"); controls.pack(fill="x",pady=(7,5))
         self.mstat=tk.StringVar(value="Запись не выполняется")
-        tk.Label(row,textvariable=self.mstat,bg="#080808",fg="#ddd").pack(side="left")
-        tk.Button(row,text="Сохранить макрос",command=self.save_macro,bg="white",fg="black",relief="flat",padx=14,pady=7).pack(side="right")
-        tk.Button(row,text="Остановить воспроизведение",command=self.stop_macro,bg="#8b2020",fg="white",relief="flat",padx=14,pady=7).pack(side="right",padx=5)
-        tk.Button(row,text="Очистить",command=self.clear_macro,bg="#292929",fg="white",relief="flat",padx=14,pady=7).pack(side="right",padx=5)
-        self.count=tk.Label(p,text="Событий: 0",bg="#080808",fg="#888"); self.count.pack(anchor="w")
+        tk.Label(controls,textvariable=self.mstat,bg="#080808",fg="#ddd").pack(side="left")
+        actionrow=tk.Frame(p,bg="#080808"); actionrow.pack(fill="x",pady=4)
+        tk.Button(actionrow,text="Остановить воспроизведение",command=self.stop_macro,bg="#8b2020",fg="white",relief="flat",padx=14,pady=8).pack(side="left")
+        self.pause_btn=tk.Button(actionrow,text="Пауза",command=self.toggle_macro_pause,bg="#34456b",fg="white",relief="flat",padx=14,pady=8)
+        self.pause_btn.pack(side="left",padx=6)
+        self.stop_bind_btn=tk.Button(actionrow,text="Стоп-бинд: F10",command=lambda:self.capture_bind("stop"),bg="#292929",fg="white",relief="flat",padx=12,pady=8)
+        self.stop_bind_btn.pack(side="left",padx=5)
+        tk.Button(actionrow,text="Сохранить макрос",command=self.save_macro,bg="white",fg="black",relief="flat",padx=14,pady=8).pack(side="right")
+        editrow=tk.Frame(p,bg="#080808"); editrow.pack(fill="x",pady=5)
+        tk.Button(editrow,text="Импорт",command=self.import_macro,bg="#292929",fg="white",relief="flat",padx=12,pady=6).pack(side="left")
+        tk.Button(editrow,text="Экспорт",command=self.export_macro,bg="#292929",fg="white",relief="flat",padx=12,pady=6).pack(side="left",padx=6)
+        tk.Button(editrow,text="Удалить выбранное действие",command=self.delete_macro_event,bg="#292929",fg="white",relief="flat",padx=12,pady=6).pack(side="left")
+        self.count=tk.Label(p,text="Событий: 0",bg="#080808",fg="#888"); self.count.pack(anchor="w",pady=(4,2))
+        self.event_list=tk.Listbox(p,height=7,bg="#10182b",fg="#dce8ff",selectbackground="#435b91",relief="flat",highlightthickness=1,highlightbackground="#34456b")
+        self.event_list.pack(fill="both",expand=True,pady=(0,6))
 
     def build_settings(self):
         b=self.section(self.settings,"Language")
-        self.language=tk.StringVar()
-        self.language_combo=ttk.Combobox(b,textvariable=self.language,values=["Русский","English"],state="readonly",width=14)
+        self.language=tk.StringVar()self.language_combo=ttk.Combobox(b,textvariable=self.language,values=["Русский","English"],state="readonly",width=14)
         self.language_combo.pack(side="left")
         tk.Button(b,text="Сохранить язык",command=self.save, bg="#292929",fg="white",relief="flat",padx=12,pady=6).pack(side="left",padx=8)
         b=self.section(self.settings,"Theme")
@@ -163,6 +199,7 @@ class App:
             v.set(self.data["macro"].get(id,"") if id in ("record","stop","play") else self.data.get(id,{}).get("bind",""))
         self.repeat.set(self.data["macro"].get("repeat",True)); self.language.set(self.data.get("language","Русский")); self.theme.set(self.data.get("theme","Тёмная"))
         self.events=self.data["macro"].get("events",[]); self.update_count()
+        if hasattr(self,"stop_bind_btn"): self.stop_bind_btn.configure(text=("Stop hotkey: " if self.data.get("language")=="English" else "Стоп-бинд: ")+self.binds["stop"].get())
 
     def read_ui(self):
         for id,fields in self.vars.items():
@@ -177,6 +214,7 @@ class App:
 
     def capture_bind(self,id):
         self.capture=id; self.capture_keys=set(); self.binds[id].set("Нажми сочетание")
+        if id=="stop" and hasattr(self,"stop_bind_btn"): self.stop_bind_btn.configure(text="Нажми сочетание")
     def clear_bind(self,id):
         self.binds[id].set(""); self.save(False); self.msg.set("Бинд снят")
     def keyname(self,k):return k.char.upper() if isinstance(k,keyboard.KeyCode) and k.char else str(k).replace("Key.","").upper()
@@ -202,7 +240,7 @@ class App:
             x=self.capture
             self.capture=None; self.capture_keys=set()
             value="+".join(sorted(chosen))
-            self.r.after(0,lambda:self.binds[x].set(value))
+            self.r.after(0,lambda:self.binds[x].set(value))if x=="stop": self.r.after(0,lambda:self.stop_bind_btn.configure(text=("Stop hotkey: " if self.data.get("language")=="English" else "Стоп-бинд: ")+value))
         self.pressed.discard(n)
         if self.recording:self.add("ku",{"key":n})
     def bound(self,id):
@@ -274,8 +312,7 @@ class App:
         if self.recording:self.add("scroll",{"x":x,"y":y,"dx":dx,"dy":dy})
     def start_record(self):
         self.events=[]; self.start_t=time.perf_counter(); self.recording=True
-        self.record_screen=(self.r.winfo_screenwidth(),self.r.winfo_screenheight())
-        self.mstat.set("● ИДЁТ ЗАПИСЬ"); self.update_count()
+        self.record_screen=(self.r.winfo_screenwidth(),self.r.winfo_screenheight())self.mstat.set("● ИДЁТ ЗАПИСЬ"); self.update_count()
     def stop_record(self):
         self.recording=False; self.mstat.set("Запись остановлена"); self.save_macro()
     def save_macro(self):
@@ -285,15 +322,70 @@ class App:
         self.update_count(); self.msg.set("Макрос сохранён")
     def clear_macro(self):
         self.events=[]; self.save_macro(); self.mstat.set("Макрос очищен")
-    def update_count(self):self.count.config(text=f"Событий: {len(self.events)}")
+    def update_count(self):
+        self.count.config(text=f"Событий: {len(self.events)}")
+        if hasattr(self,"event_list"):
+            self.event_list.delete(0,"end")
+            for i,e in enumerate(self.events):
+                d=e.get("data",{}); kind=e.get("kind","?")
+                desc={"move":"Движение мыши","md":"Нажатие мыши","mu":"Отпускание мыши","scroll":"Прокрутка","kd":"Нажатие клавиши","ku":"Отпускание клавиши"}.get(kind,kind)
+                detail=d.get("key",d.get("b",""))
+                self.event_list.insert("end",f"{i+1:04d}  {e.get('t',0):7.2f} сек   {desc} {detail}")
+
+    def delete_macro_event(self):
+        selected=self.event_list.curselection()
+        if not selected:return
+        del self.events[selected[0]]
+        # Rebuild relative timestamps so remaining events keep their original spacing.
+        self.save_macro(); self.update_count()
+
+    def export_macro(self):
+        path=filedialog.asksaveasfilename(defaultextension=".json",filetypes=[("Clicker macro","*.json")],initialfile="macro.json")
+        if not path:return
+        Path(path).write_text(json.dumps({"format":"clicker-macro-v1","events":self.events,"screen":getattr(self,"record_screen",[self.r.winfo_screenwidth(),self.r.winfo_screenheight()])},ensure_ascii=False,indent=2),encoding="utf-8")
+        self.mstat.set("Макрос экспортирован")
+
+    def import_macro(self):
+        path=filedialog.askopenfilename(filetypes=[("Clicker macro","*.json")])
+        if not path:return
+        try:
+            obj=json.loads(Path(path).read_text(encoding="utf-8"))
+            events=obj.get("events") if isinstance(obj,dict) else None
+            if not isinstance(events,list):raise ValueError("В файле нет списка действий макроса.")
+            for e in events:
+                if not isinstance(e,dict) or not isinstance(e.get("data"),dict) or "kind" not in e or "t" not in e:raise ValueError("Файл макроса имеет неверный формат.")
+            self.events=events
+            self.record_screen=obj.get("screen",[self.r.winfo_screenwidth(),self.r.winfo_screenheight()])
+            self.save_macro(); self.mstat.set("Макрос импортирован")
+        except Exception as ex:messagebox.showerror("Clicker",str(ex))
+
+    def toggle_macro_pause(self):
+        if not self.playing:return
+        if self.macro_pause_event.is_set():
+            self.macro_pause_event.clear()
+            self.pause_btn.configure(text="Продолжить" if self.data.get("language")!="English" else "Resume")
+            self.mstat.set("Макрос на паузе")
+        else:
+            self.macro_pause_event.set()
+            self.pause_btn.configure(text="Пауза" if self.data.get("language")!="English" else "Pause")
+            self.mstat.set("Воспроизведение продолжается")
+
+    def wait_macro(self,seconds,stop_event):
+        end=time.perf_counter()+max(0,seconds)
+        while not stop_event.is_set():
+            if not self.macro_pause_event.wait(0.05):continue
+            remaining=end-time.perf_counter()
+            if remaining<=0:return True
+            if stop_event.wait(min(0.05,remaining)):return False
+        return False
     def play_macro(self):
         if self.recording:
             self.stop_record()
             return
         if self.playing or not self.events:
             return
-        self.save(False)
-        self.macro_stop_event.clear()
+        self.save(False)self.macro_stop_event.clear(); self.macro_pause_event.set(); self.macro_runs=0
+        self.pause_btn.configure(text="Пауза" if self.data.get("language")!="English" else "Pause")
         self.playing=True
         delay=self.ms(self.vars["macro"]["delay"])/1000
         repeat=self.repeat.get()
@@ -329,7 +421,7 @@ class App:
                 start=time.perf_counter()
                 for e in events:
                     remaining=start+e["t"]-time.perf_counter()
-                    if remaining>0 and stop_event.wait(remaining):
+                    if not self.wait_macro(remaining,stop_event):
                         stopped=True
                         break
                     if stop_event.is_set():
@@ -361,9 +453,11 @@ class App:
                             self.k.release(key)
                             held_keys.discard(key)
 
+                self.macro_runs+=1
+                self.r.after(0,lambda n=self.macro_runs:self.mstat.set(f"Повторений выполнено: {n}"))
                 if stopped or stop_event.is_set() or not repeat:
                     break
-                if delay>0 and stop_event.wait(delay):
+                if not self.wait_macro(delay,stop_event):
                     stopped=True
                     break
         except Exception as ex:
@@ -376,12 +470,13 @@ class App:
                 try:self.m.release(button)
                 except:pass
             self.playing=False
+            self.macro_pause_event.set()
+            self.r.after(0,lambda:self.pause_btn.configure(text="Пауза" if self.data.get("language")!="English" else "Pause"))
             label="Макрос остановлен" if stop_event.is_set() else "Воспроизведение завершено"
             self.r.after(0,lambda text=label:self.mstat.set(text))
 
     def apply_preferences(self):
-        # Apply a complete light/dark palette to every Tk widget.
-        light = self.data.get("theme","Тёмная") == "Светлая"
+        # Apply a complete light/dark palette to every Tk widget.light = self.data.get("theme","Тёмная") == "Светлая"
         bg, panel, fg, muted, entrybg = ("#f2f2f2","#ffffff","#111111","#555555","#ffffff") if light else ("#080808","#151515","#ffffff","#aaaaaa","#080808")
         self.r.configure(bg=bg)
         def walk(w):
@@ -429,7 +524,9 @@ class App:
           "Запись не выполняется":"Not recording","Событий: ":"Events: ","Language":"Language","Theme":"Theme",
           "Сохранить язык":"Save language","Сохранить тему":"Save theme","Тёмная":"Dark","Светлая":"Light",
           "Бинд снят":"Hotkey cleared","● Выключено":"● Off","● Включено":"● On",
-          "Нажми сочетание":"Press shortcut","Нажми клавишу":"Press key"
+          "Нажми сочетание":"Press shortcut","Нажми клавишу":"Press key","Настройки":"Settings","Пауза":"Pause","Продолжить":"Resume","Импорт":"Import","Экспорт":"Export",
+          "Удалить выбранное действие":"Delete selected action","Остановить воспроизведение":"Stop playback",
+          "Событий: 0":"Events: 0"
         }
         def translate(w):
             try:
@@ -446,6 +543,8 @@ class App:
             except: pass
             for c in w.winfo_children():translate(c)
         translate(self.r)
+        if hasattr(self,"stop_bind_btn"):
+            self.stop_bind_btn.configure(text=("Stop hotkey: " if en else "Стоп-бинд: ")+self.binds["stop"].get())
         if en:
             self.button.set({"ЛКМ":"Left","ПКМ":"Right"}.get(self.button.get(),self.button.get()))
             if self.theme.get()=="Тёмная": self.theme.set("Dark")
