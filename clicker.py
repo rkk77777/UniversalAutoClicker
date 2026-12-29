@@ -1,5 +1,5 @@
 import tkinter as tk
-from tkinter import ttk, messagebox, filedialog
+from tkinter import ttk, messagebox, filedialog, simpledialog
 from pathlib import Path
 import os, sys, json, time, threading
 from pynput import keyboard, mouse
@@ -11,19 +11,19 @@ def asset(n):
 
 class App:
     def __init__(self,r):
-        self.r=r; r.title("Clicker"); r.geometry("900x680"); r.minsize(780,580); r.configure(bg="#080808")
+        self.r=r; r.title("Clicker — Winter Edition"); r.geometry("1000x720"); r.minsize(820,600); r.configure(bg="#101820")
         try:r.iconbitmap(str(asset("clicker.ico")))
         except:pass
         self.k=keyboard.Controller(); self.m=mouse.Controller()
         self.data=self.load(); self.capture=None; self.capture_keys=set(); self.pressed=set()
         self.running={}; self.stop_events={}; self.recording=False; self.playing=False
         self.macro_stop_event=threading.Event(); self.macro_pause_event=threading.Event(); self.macro_pause_event.set()
-        self.macro_runs=0; self.space_stars=[]
+        self.macro_runs=0; self.snowflakes=[]; self.capture_buttons={}; self.bind_warnings={}; self.capture_original=None
         self.events=[]; self.start_t=0; self.last_move=0
         self.vars={}; self.binds={}; self.status={}
         self.kl=keyboard.Listener(on_press=self.key_down,on_release=self.key_up); self.kl.start()
         self.ml=mouse.Listener(on_move=self.move,on_click=self.click,on_scroll=self.scroll); self.ml.start()
-        self.build(); self.load_ui(); self.apply_preferences(); self.r.protocol("WM_DELETE_WINDOW",self.close)
+        self.build(); self.load_ui(); self.apply_preferences(); self.r.protocol("WM_DELETE_WINDOW",self.close); self.r.bind_all("<Button-1>",self.capture_click,add="+")
 
     def load(self):
         d={"click":{"bind":"F6","button":"ЛКМ","interval":[0,0,0,100]},
@@ -47,148 +47,225 @@ class App:
         if notify:self.msg.set("Сохранено")
 
     def build(self):
-        self.left=tk.Frame(self.r,bg="#111",width=180); self.left.pack(side="left",fill="y"); self.left.pack_propagate(False)
-        tk.Label(self.left,text="✦  CLICKER",bg="#111",fg="white",font=("Segoe UI",17,"bold")).pack(pady=28)
-        self.pages={}
-        for key,label in [("auto","Автокликер"),("macro","Макросы"),("settings","Настройки")]:
-            tk.Button(self.left,text=label,command=lambda x=key:self.page(x),bg="#242424",fg="white",activebackground="#444",relief="flat",font=("Segoe UI",11),anchor="w",padx=20).pack(fill="x",padx=12,pady=5,ipady=9)
-        self.body=tk.Frame(self.r,bg="#080808"); self.body.pack(side="left",fill="both",expand=True,padx=22,pady=18)
-        self.build_space_header()
+        self.snow=tk.Canvas(self.r,bg="#101820",highlightthickness=0)
+        self.snow.place(x=0,y=0,relwidth=1,relheight=1)
+        self.draw_snow(); self.snow.after(45,self.animate_snow)
+        self.left=tk.Frame(self.r,bg="#142331",width=190,highlightbackground="#55758a",highlightthickness=1); self.left.pack(side="left",fill="y"); self.left.pack_propagate(False)
+        tk.Label(self.left,text="❄  CLICKER",bg="#142331",fg="#f4f8ff",font=("Segoe UI",18,"bold")).pack(pady=28)
+        tk.Label(self.left,text="WINTER EDITION",bg="#142331",fg="#a9d8ed",font=("Segoe UI",8,"bold")).pack(pady=(0,16))
+        self.pages={}; self.nav={}
+        for key,label in [("auto","❄   Автокликер"),("macro","🎄   Макросы"),("settings","⚙   Настройки")]:
+            btn=tk.Button(self.left,text=label,command=lambda x=key:self.page(x),bg="#20384a",fg="#f4f8ff",activebackground="#3c647a",activeforeground="white",relief="flat",font=("Segoe UI",11,"bold"),anchor="w",padx=17,cursor="hand2",bd=0)
+            btn.pack(fill="x",padx=12,pady=6,ipady=12); self.nav[key]=btn
+        self.body=tk.Frame(self.r,bg="#101820"); self.body.pack(side="left",fill="both",expand=True,padx=22,pady=18)
+        self.build_winter_header()
         self.auto=self.newpage("auto","Автокликер","Настрой функции и сохрани параметры. Запуск — назначенным биндом.")
-        self.macro=self.newpage("macro","Макросы","Запись мыши и клавиатуры с последующим воспроизведением.")
-        self.settings=self.newpage("settings","Settings","Настройки приложения.")
+        self.macro=self.newpage("macro","Макросы","Записывай действия, сохраняй их под именами и загружай позже.")
+        self.settings=self.newpage("settings","Настройки","Управление внешним видом и горячими клавишами.")
+        self.page_snow=[]
+        for page in self.pages.values():
+            canvas=tk.Canvas(page,bg="#101820",highlightthickness=0)
+            canvas.place(x=0,y=0,relwidth=1,relheight=1); canvas.lower()
+            self.page_snow.append((canvas,[]))
+        self.draw_page_snow(); self.r.after(55,self.animate_page_snow)
         self.build_auto(); self.build_macro(); self.build_settings(); self.page("auto")
 
-    def build_space_header(self):
-        self.space=tk.Canvas(self.body,height=62,bg="#080d20",highlightthickness=1,highlightbackground="#26345b")
-        self.space.pack(fill="x",pady=(0,12))
-        self.space.create_text(18,30,anchor="w",text="✦  ORBITAL CONTROL",fill="#dce8ff",font=("Segoe UI",15,"bold"),tags="brand")
-        self.space_stars=[]
+    def draw_snow(self):
         import random
-        for _ in range(46):
-            x=random.randint(5,850); y=random.randint(4,58); r=random.choice([1,1,1,2])
-            item=self.space.create_oval(x-r,y-r,x+r,y+r,fill=random.choice(["#8298d8","#d9e5ff","#6378b8"]),outline="")
-            self.space_stars.append((item,x,y,r,random.choice([1,2,3])))
-        self.space.create_oval(760,-32,835,43,fill="#293d70",outline="#627cb9",width=2,tags="planet")
-        self.space.create_oval(778,-14,853,61,outline="#a6b8e8",width=2,tags="planet")
-        self.space.after(90,self.animate_space)
+        self.snowflakes=[]
+        self.snow.delete("all")
+        w=max(820,self.r.winfo_width()); h=max(600,self.r.winfo_height())
+        for _ in range(145):
+            x=random.randrange(w); y=random.randrange(h); size=random.choice([1,1,2,2,3])
+            item=self.snow.create_oval(x-size,y-size,x+size,y+size,fill=random.choice(["#d9efff","#ffffff","#a9d8ed"]),outline="")
+            self.snowflakes.append([item,x,y,size,random.uniform(.5,2.4),random.uniform(-.45,.45)])
+        self.snow.tag_lower("all")
 
-    def animate_space(self):
+    def animate_snow(self):
         if not self.r.winfo_exists(): return
-        w=max(300,self.space.winfo_width())
-        updated=[]
-        for item,x,y,r,speed in self.space_stars:
-            x+=speed
-            if x>w+3: x=-3
-            self.space.coords(item,x-r,y-r,x+r,y+r)
-            self.space.itemconfigure(item,fill="#ffffff" if int(time.time()*3+item)%5==0 else "#8298d8")
-            updated.append((item,x,y,r,speed))
-        self.space_stars=updated
-        self.space.after(90,self.animate_space)
+        import random
+        w=max(820,self.r.winfo_width()); h=max(600,self.r.winfo_height())
+        for flake in self.snowflakes:
+            item,x,y,size,speed,drift=flake; x+=drift; y+=speed
+            if y>h+5: y=-5; x=random.randrange(w)
+            if x<0:x=w
+            if x>w:x=0
+            self.snow.coords(item,x-size,y-size,x+size,y+size)
+            flake[1]=x; flake[2]=y
+        self.snow.after(45,self.animate_snow)
+
+    def build_winter_header(self):
+        self.space=tk.Canvas(self.body,height=68,bg="#183247",highlightthickness=1,highlightbackground="#6e9bb2")
+        self.space.pack(fill="x",pady=(0,12))
+        self.space.create_text(18,33,anchor="w",text="❄  CLICKER  •  WINTER EDITION  •  LET IT SNOW",fill="#f1f8ff",font=("Segoe UI",14,"bold"))
+        self.space.create_text(0,0,anchor="nw",text="✦",fill="#dff5ff",font=("Segoe UI",22,"bold"))
+
+    def draw_page_snow(self):
+        import random
+        for canvas,flakes in self.page_snow:
+            canvas.delete("all"); w=max(500,canvas.winfo_width()); h=max(400,canvas.winfo_height())
+            for _ in range(75):
+                x=random.randrange(w); y=random.randrange(h); size=random.choice([1,1,2])
+                item=canvas.create_oval(x-size,y-size,x+size,y+size,fill="#d9efff",outline="")
+                flakes.append([item,x,y,size,random.uniform(.45,1.8),random.uniform(-.3,.3)])
+
+    def animate_page_snow(self):
+        if not self.r.winfo_exists():return
+        import random
+        for canvas,flakes in self.page_snow:
+            w=max(500,canvas.winfo_width()); h=max(400,canvas.winfo_height())
+            for flake in flakes:
+                item,x,y,size,speed,drift=flake; x+=drift; y+=speed
+                if y>h+4:y=-4; x=random.randrange(w)
+                if x<0:x=w
+                if x>w:x=0
+                canvas.coords(item,x-size,y-size,x+size,y+size)
+                flake[1]=x; flake[2]=y
+        self.r.after(55,self.animate_page_snow)
 
     def newpage(self,k,title,sub):
-        f=tk.Frame(self.body,bg="#080808"); self.pages[k]=f
-        tk.Label(f,text=title,bg="#080808",fg="white",font=("Segoe UI",22,"bold")).pack(anchor="w")
-        tk.Label(f,text=sub,bg="#080808",fg="#999",font=("Segoe UI",10)).pack(anchor="w",pady=(4,16))
+        f=tk.Frame(self.body,bg="#101820"); self.pages[k]=f
+        tk.Label(f,text=title,bg="#101820",fg="white",font=("Segoe UI",22,"bold")).pack(anchor="w")
+        tk.Label(f,text=sub,bg="#101820",fg="#999",font=("Segoe UI",10)).pack(anchor="w",pady=(4,16))
         return f
 
     def page(self,k):
         for p in self.pages.values():p.pack_forget()
         self.pages[k].pack(fill="both",expand=True)
+        for key,btn in self.nav.items():btn.configure(bg="#47758f" if key==k else "#20384a")
 
     def section(self,p,title):
-        f=tk.Frame(p,bg="#151515",highlightbackground="#333",highlightthickness=1); f.pack(fill="x",pady=7)
-        tk.Label(f,text=title,bg="#151515",fg="white",font=("Segoe UI",12,"bold")).pack(anchor="w",padx=13,pady=(9,5))
-        b=tk.Frame(f,bg="#151515"); b.pack(fill="x",padx=13,pady=(0,10)); return b
+        f=tk.Frame(p,bg="#1b2b38",highlightbackground="#52758a",highlightthickness=1); f.pack(fill="x",pady=7)
+        tk.Label(f,text=title,bg="#1b2b38",fg="white",font=("Segoe UI",12,"bold")).pack(anchor="w",padx=13,pady=(9,5))
+        b=tk.Frame(f,bg="#1b2b38"); b.pack(fill="x",padx=13,pady=(0,10)); return b
 
     def entry(self,p,v,w=7):
-        tk.Entry(p,textvariable=v,width=w,bg="#080808",fg="white",insertbackground="white",relief="flat",highlightthickness=1,highlightbackground="#444").pack(side="left",ipady=5,padx=2)
+        tk.Entry(p,textvariable=v,width=w,bg="#101820",fg="white",insertbackground="white",relief="flat",highlightthickness=1,highlightbackground="#444").pack(side="left",ipady=5,padx=2)
 
     def times(self,p,vals):
-        row=tk.Frame(p,bg="#151515"); row.pack(anchor="w",pady=3); out=[]
+        row=tk.Frame(p,bg="#1b2b38"); row.pack(anchor="w",pady=3); out=[]
         for n,u in zip(vals,["ч","мин","сек","мс"]):
             v=tk.StringVar(value=str(n)); out.append(v); self.entry(row,v,6)
-            tk.Label(row,text=u,bg="#151515",fg="#aaa").pack(side="left",padx=(1,8))
+            tk.Label(row,text=u,bg="#1b2b38",fg="#aaa").pack(side="left",padx=(1,8))
         return out
 
     def bindrow(self,p,id,label):
-        row=tk.Frame(p,bg="#151515"); row.pack(fill="x",pady=6)
-        tk.Label(row,text=label,bg="#151515",fg="#ddd").pack(side="left")
+        row=tk.Frame(p,bg="#1b2b38"); row.pack(fill="x",pady=6)
+        tk.Label(row,text=label,bg="#1b2b38",fg="#ddd").pack(side="left")
         v=tk.StringVar(); self.binds[id]=v
-        tk.Button(row,textvariable=v,command=lambda x=id:self.capture_bind(x),bg="#292929",fg="white",relief="flat",width=12).pack(side="left",padx=8)
-        tk.Button(row,text="Снять бинд",command=lambda x=id:self.clear_bind(x),bg="#292929",fg="white",relief="flat").pack(side="left")
+        cap=tk.Button(row,textvariable=v,command=lambda x=id:self.capture_bind(x),bg="#31536a",fg="white",activebackground="#47758f",relief="flat",width=14,cursor="hand2")
+        cap.pack(side="left",padx=8); self.capture_buttons[id]=cap
+        tk.Button(row,text="Снять бинд",command=lambda x=id:self.clear_bind(x),bg="#294253",fg="white",activebackground="#3e6175",relief="flat",cursor="hand2").pack(side="left")
 
     def build_auto(self):
         p=self.auto
         b=self.section(p,"Автокликер мыши")
         self.button=tk.StringVar(value="ЛКМ")
-        tk.Label(b,text="Кнопка мыши",bg="#151515",fg="#ddd").pack(side="left")
+        tk.Label(b,text="Кнопка мыши",bg="#1b2b38",fg="#ddd").pack(side="left")
         self.button_combo=ttk.Combobox(b,textvariable=self.button,values=["ЛКМ","ПКМ"],width=8,state="readonly")
         self.button_combo.pack(side="left")
-        tk.Label(b,text="Интервал (ч / мин / сек / мс)",bg="#151515",fg="#aaa").pack(anchor="w",pady=(8,0))
+        tk.Label(b,text="Интервал (ч / мин / сек / мс)",bg="#1b2b38",fg="#aaa").pack(anchor="w",pady=(8,0))
         self.vars["click"]={"interval":self.times(b,[0,0,0,100]),"button":self.button}
         self.bindrow(b,"click","Бинд запуска"); self.statrow(b,"click")
         b=self.section(p,"Автонажатие клавиши")
-        self.tapkey=tk.StringVar(value="a"); tk.Label(b,text="Клавиша",bg="#151515",fg="#ddd").pack(side="left"); self.entry(b,self.tapkey,10)
-        tk.Label(b,text="Интервал (ч / мин / сек / мс)",bg="#151515",fg="#aaa").pack(anchor="w",pady=(8,0))
+        self.tapkey=tk.StringVar(value="a"); tk.Label(b,text="Клавиша",bg="#1b2b38",fg="#ddd").pack(side="left"); self.entry(b,self.tapkey,10)
+        tk.Label(b,text="Интервал (ч / мин / сек / мс)",bg="#1b2b38",fg="#aaa").pack(anchor="w",pady=(8,0))
         self.vars["tap"]={"key":self.tapkey,"interval":self.times(b,[0,0,1,0])}
         self.bindrow(b,"tap","Бинд запуска"); self.statrow(b,"tap")
         b=self.section(p,"Периодическое зажатие")
-        self.holdkey=tk.StringVar(value="w"); tk.Label(b,text="Клавиша",bg="#151515",fg="#ddd").pack(side="left"); self.entry(b,self.holdkey,10)
-        tk.Label(b,text="Повторять каждые (ч / мин / сек / мс)",bg="#151515",fg="#aaa").pack(anchor="w",pady=(8,0))
+        self.holdkey=tk.StringVar(value="w"); tk.Label(b,text="Клавиша",bg="#1b2b38",fg="#ddd").pack(side="left"); self.entry(b,self.holdkey,10)
+        tk.Label(b,text="Повторять каждые (ч / мин / сек / мс)",bg="#1b2b38",fg="#aaa").pack(anchor="w",pady=(8,0))
         iv=self.times(b,[0,0,5,0])
-        tk.Label(b,text="Длительность зажатия (ч / мин / сек / мс)",bg="#151515",fg="#aaa").pack(anchor="w",pady=(6,0))
+        tk.Label(b,text="Длительность зажатия (ч / мин / сек / мс)",bg="#1b2b38",fg="#aaa").pack(anchor="w",pady=(6,0))
         du=self.times(b,[0,0,1,0])
         self.vars["hold"]={"key":self.holdkey,"interval":iv,"duration":du}
         self.bindrow(b,"hold","Бинд запуска"); self.statrow(b,"hold")
-        row=tk.Frame(p,bg="#080808"); row.pack(fill="x",pady=10)
+        row=tk.Frame(p,bg="#101820"); row.pack(fill="x",pady=10)
         self.msg=tk.StringVar(value="")
-        tk.Label(row,textvariable=self.msg,bg="#080808",fg="#aaa").pack(side="left")
+        tk.Label(row,textvariable=self.msg,bg="#101820",fg="#aaa").pack(side="left")
         tk.Button(row,text="Сохранить",command=self.save,bg="white",fg="black",relief="flat",font=("Segoe UI",10,"bold"),padx=22,pady=8).pack(side="right")
 
     def statrow(self,p,id):
         v=tk.StringVar(value="● Выключено"); self.status[id]=v
-        tk.Label(p,textvariable=v,bg="#151515",fg="#aaa").pack(anchor="w",pady=(4,0))
+        tk.Label(p,textvariable=v,bg="#1b2b38",fg="#aaa").pack(anchor="w",pady=(4,0))
 
     def build_macro(self):
         p=self.macro; b=self.section(p,"Управление макросом")
-        tk.Label(b,text="Запись фиксирует перемещение мыши, клики, прокрутку и нажатия клавиш. Назначь отдельные бинды.",bg="#151515",fg="#bbb",wraplength=620,justify="left").pack(anchor="w",pady=4)
-        self.bindrow(b,"record","Начать запись"); self.bindrow(b,"stop","Остановить запись"); self.bindrow(b,"play","Воспроизвести")
+        tk.Label(b,text="Запись сохраняет действия мыши и клавиатуры. События скрыты — управление стало проще.",bg="#1b2b38",fg="#c4d6e2",wraplength=650,justify="left").pack(anchor="w",pady=5)
+        self.bindrow(b,"record","Начать запись"); self.bindrow(b,"stop","Остановить / стоп"); self.bindrow(b,"play","Воспроизвести")
         b=self.section(p,"Повторение")
         self.repeat=tk.BooleanVar(value=True)
-        tk.Checkbutton(b,text="Повторять макрос циклически",variable=self.repeat,bg="#151515",fg="white",selectcolor="#080808",activebackground="#151515").pack(anchor="w")
-        tk.Label(b,text="Пауза между повторами (ч / мин / сек / мс)",bg="#151515",fg="#aaa").pack(anchor="w",pady=(8,0))
+        tk.Checkbutton(b,text="Повторять макрос циклически",variable=self.repeat,bg="#1b2b38",fg="white",selectcolor="#101820",activebackground="#1b2b38").pack(anchor="w")
+        tk.Label(b,text="Пауза между повторами (ч / мин / сек / мс)",bg="#1b2b38",fg="#c4d6e2").pack(anchor="w",pady=(8,0))
         self.vars["macro"]={"delay":self.times(b,[0,0,0,0])}
-        controls=tk.Frame(p,bg="#080808"); controls.pack(fill="x",pady=(7,5))
+        controls=tk.Frame(p,bg="#101820"); controls.pack(fill="x",pady=(7,5))
         self.mstat=tk.StringVar(value="Запись не выполняется")
-        tk.Label(controls,textvariable=self.mstat,bg="#080808",fg="#ddd").pack(side="left")
-        actionrow=tk.Frame(p,bg="#080808"); actionrow.pack(fill="x",pady=4)
-        tk.Button(actionrow,text="Остановить воспроизведение",command=self.stop_macro,bg="#8b2020",fg="white",relief="flat",padx=14,pady=8).pack(side="left")
-        self.pause_btn=tk.Button(actionrow,text="Пауза",command=self.toggle_macro_pause,bg="#34456b",fg="white",relief="flat",padx=14,pady=8)
-        self.pause_btn.pack(side="left",padx=6)
-        self.stop_bind_btn=tk.Button(actionrow,text="Стоп-бинд: F10",command=lambda:self.capture_bind("stop"),bg="#292929",fg="white",relief="flat",padx=12,pady=8)
-        self.stop_bind_btn.pack(side="left",padx=5)
-        tk.Button(actionrow,text="Сохранить макрос",command=self.save_macro,bg="white",fg="black",relief="flat",padx=14,pady=8).pack(side="right")
-        editrow=tk.Frame(p,bg="#080808"); editrow.pack(fill="x",pady=5)
-        tk.Button(editrow,text="Импорт",command=self.import_macro,bg="#292929",fg="white",relief="flat",padx=12,pady=6).pack(side="left")
-        tk.Button(editrow,text="Экспорт",command=self.export_macro,bg="#292929",fg="white",relief="flat",padx=12,pady=6).pack(side="left",padx=6)
-        tk.Button(editrow,text="Удалить выбранное действие",command=self.delete_macro_event,bg="#292929",fg="white",relief="flat",padx=12,pady=6).pack(side="left")
-        self.count=tk.Label(p,text="Событий: 0",bg="#080808",fg="#888"); self.count.pack(anchor="w",pady=(4,2))
-        self.event_list=tk.Listbox(p,height=7,bg="#10182b",fg="#dce8ff",selectbackground="#435b91",relief="flat",highlightthickness=1,highlightbackground="#34456b")
-        self.event_list.pack(fill="both",expand=True,pady=(0,6))
+        tk.Label(controls,textvariable=self.mstat,bg="#101820",fg="#e3f2fa").pack(side="left")
+        actionrow=tk.Frame(p,bg="#101820"); actionrow.pack(fill="x",pady=5)
+        tk.Button(actionrow,text="■  Остановить",command=self.stop_macro,bg="#a8323c",fg="white",relief="flat",padx=16,pady=9,cursor="hand2").pack(side="left")
+        self.pause_btn=tk.Button(actionrow,text="Ⅱ  Пауза",command=self.toggle_macro_pause,bg="#31536a",fg="white",relief="flat",padx=16,pady=9,cursor="hand2"); self.pause_btn.pack(side="left",padx=7)
+        self.stop_bind_btn=tk.Button(actionrow,text="Стоп-бинд: F10",command=lambda:self.capture_bind("stop"),bg="#31536a",fg="white",relief="flat",padx=14,pady=9,cursor="hand2"); self.stop_bind_btn.pack(side="left",padx=5)
+        tk.Button(actionrow,text="＋  Сохранить как…",command=self.save_named_macro,bg="#d9edf7",fg="#183247",relief="flat",padx=14,pady=9,cursor="hand2").pack(side="right")
+        library=self.section(p,"Сохранённые макросы")
+        self.macro_list=tk.Listbox(library,height=7,bg="#142331",fg="#f0f7fc",selectbackground="#47758f",relief="flat",highlightthickness=1,highlightbackground="#52758a",font=("Segoe UI",10))
+        self.macro_list.pack(side="left",fill="both",expand=True,padx=(0,10))
+        actions=tk.Frame(library,bg="#1b2b38"); actions.pack(side="left",fill="y")
+        for label,cmd in [("Загрузить",self.load_named_macro),("Удалить",self.delete_named_macro),("Импорт JSON",self.import_macro),("Экспорт JSON",self.export_macro)]:
+            tk.Button(actions,text=label,command=cmd,bg="#31536a",fg="white",activebackground="#47758f",relief="flat",width=15,pady=7,cursor="hand2").pack(fill="x",pady=4)
+        self.count=tk.Label(p,text="В текущем макросе: 0 действий",bg="#101820",fg="#b7d3e2"); self.count.pack(anchor="w",pady=5)
+        self.refresh_macro_library()
+
+    def macro_dir(self):
+        folder=CFGDIR/"Macros"; folder.mkdir(parents=True,exist_ok=True); return folder
+
+    def refresh_macro_library(self):
+        if not hasattr(self,"macro_list"):return
+        self.macro_list.delete(0,"end")
+        for file in sorted(self.macro_dir().glob("*.json")):
+            self.macro_list.insert("end",file.stem)
+
+    def selected_macro_path(self):
+        selected=self.macro_list.curselection()
+        if not selected:return None
+        name=self.macro_list.get(selected[0]); return self.macro_dir()/(name+".json")
+
+    def save_named_macro(self):
+        if not self.events:
+            messagebox.showinfo("Clicker","Сначала запиши или импортируй макрос."); return
+        name=simpledialog.askstring("Сохранить макрос","Название макроса:",parent=self.r)
+        if not name:return
+        name="".join(c for c in name.strip() if c not in '<>:/\\|?*')[:48]
+        if not name:return
+        payload={"format":"clicker-macro-v1","events":self.events,"screen":getattr(self,"record_screen",[self.r.winfo_screenwidth(),self.r.winfo_screenheight()])}
+        (self.macro_dir()/(name+".json")).write_text(json.dumps(payload,ensure_ascii=False,indent=2),encoding="utf-8")
+        self.refresh_macro_library(); self.mstat.set("Сохранён макрос: "+name)
+
+    def load_named_macro(self):
+        path=self.selected_macro_path()
+        if not path:return
+        try:
+            obj=json.loads(path.read_text(encoding="utf-8")); self.events=obj["events"]
+            self.record_screen=obj.get("screen",[self.r.winfo_screenwidth(),self.r.winfo_screenheight()])
+            self.data["macro"]["events"]=self.events; self.save_macro(); self.mstat.set("Загружен макрос: "+path.stem)
+        except Exception as ex:messagebox.showerror("Clicker",str(ex))
+
+    def delete_named_macro(self):
+        path=self.selected_macro_path()
+        if path and messagebox.askyesno("Удалить макрос",f"Удалить «{path.stem}»?"):
+            path.unlink(missing_ok=True); self.refresh_macro_library(); self.mstat.set("Макрос удалён")
 
     def build_settings(self):
-        b=self.section(self.settings,"Language")
+        b=self.section(self.settings,"Язык")
         self.language=tk.StringVar()
-        self.language_combo=ttk.Combobox(b,textvariable=self.language,values=["Русский","English"],state="readonly",width=14)
-        self.language_combo.pack(side="left")
-        tk.Button(b,text="Сохранить язык",command=self.save, bg="#292929",fg="white",relief="flat",padx=12,pady=6).pack(side="left",padx=8)
-        b=self.section(self.settings,"Theme")
-        self.theme=tk.StringVar()
-        self.theme_combo=ttk.Combobox(b,textvariable=self.theme,values=["Тёмная","Светлая"],state="readonly",width=14)
-        self.theme_combo.pack(side="left")
-        tk.Button(b,text="Сохранить тему",command=self.save, bg="#292929",fg="white",relief="flat",padx=12,pady=6).pack(side="left",padx=8)
-        tk.Label(self.settings,text="Настройки хранятся локально: %APPDATA%\\Clicker",bg="#080808",fg="#888").pack(anchor="w",pady=12)
+        self.language_combo=ttk.Combobox(b,textvariable=self.language,values=["Русский","English"],state="readonly",width=14); self.language_combo.pack(side="left")
+        tk.Button(b,text="Сохранить язык",command=self.save,bg="#31536a",fg="white",relief="flat",padx=12,pady=7,cursor="hand2").pack(side="left",padx=8)
+        b=self.section(self.settings,"Оформление")
+        self.theme=tk.StringVar(); self.theme_combo=ttk.Combobox(b,textvariable=self.theme,values=["Тёмная","Светлая"],state="readonly",width=14); self.theme_combo.pack(side="left")
+        tk.Button(b,text="Сохранить тему",command=self.save,bg="#31536a",fg="white",relief="flat",padx=12,pady=7,cursor="hand2").pack(side="left",padx=8)
+        b=self.section(self.settings,"Горячие клавиши")
+        tk.Label(b,text="Можно снять отдельный бинд или сразу очистить все назначения.",bg="#1b2b38",fg="#c4d6e2").pack(anchor="w",pady=4)
+        tk.Button(b,text="✕  Снять все бинды",command=self.clear_all_binds,bg="#a8323c",fg="white",relief="flat",padx=16,pady=9,cursor="hand2").pack(anchor="w",pady=6)
+        tk.Label(self.settings,text="Настройки и библиотека макросов хранятся локально в %APPDATA%\\Clicker",bg="#101820",fg="#a9c5d5").pack(anchor="w",pady=12)
 
     def load_ui(self):
         for id,fields in self.vars.items():
@@ -216,10 +293,49 @@ class App:
         self.data["language"]=self.language.get(); self.data["theme"]=self.theme.get()
 
     def capture_bind(self,id):
-        self.capture=id; self.capture_keys=set(); self.binds[id].set("Нажми сочетание")
-        if id=="stop" and hasattr(self,"stop_bind_btn"): self.stop_bind_btn.configure(text="Нажми сочетание")
+        self.capture=id; self.capture_keys=set(); self.capture_original=self.binds[id].get()
+        self.binds[id].set("Нажми клавишу…")
+        self.r.focus_force()
+        if id in self.capture_buttons:self.capture_buttons[id].configure(bg="#9a762f")
+        if id=="stop" and hasattr(self,"stop_bind_btn"): self.stop_bind_btn.configure(text="Нажми клавишу…")
+
+    def capture_click(self,event):
+        if not self.capture:return
+        widget=event.widget
+        target=self.capture_buttons.get(self.capture)
+        if target is not None and (widget is target or str(widget).startswith(str(target)+".")):return
+        self.cancel_capture()
+
+    def cancel_capture(self):
+        if not self.capture:return
+        x=self.capture; self.capture=None; self.capture_keys=set()
+        self.binds[x].set(self.capture_original or "")
+        if x in self.capture_buttons:self.capture_buttons[x].configure(bg="#31536a")
+        if x=="stop" and hasattr(self,"stop_bind_btn"):
+            self.stop_bind_btn.configure(text="Стоп-бинд: "+self.binds[x].get())
+
+    def validate_bind(self,id,value):
+        duplicates=[name for name,var in self.binds.items() if name!=id and var.get().strip().upper()==value.strip().upper() and value.strip()]
+        if duplicates:
+            names={"click":"Автокликер мыши","tap":"Автонажатие клавиши","hold":"Зажатие клавиши","record":"Запись","stop":"Стоп","play":"Воспроизведение"}
+            messagebox.showwarning("Бинд уже используется",f"Клавиша {value} уже назначена: {', '.join(names.get(x,x) for x in duplicates)}. Выбери другую.")
+            self.binds[id].set(self.capture_original or "")
+            if id in self.capture_buttons:self.capture_buttons[id].configure(bg="#b52d36")
+            return False
+        self.binds[id].set(value)
+        if id in self.capture_buttons:self.capture_buttons[id].configure(bg="#31536a")
+        return True
+
     def clear_bind(self,id):
-        self.binds[id].set(""); self.save(False); self.msg.set("Бинд снят")
+        self.binds[id].set("")
+        if id in self.capture_buttons:self.capture_buttons[id].configure(bg="#31536a")
+        self.save(False); self.msg.set("Бинд снят")
+
+    def clear_all_binds(self):
+        for key in self.binds:self.binds[key].set("")
+        for button in self.capture_buttons.values():button.configure(bg="#31536a")
+        self.save(False); self.msg.set("Все бинды сняты")
+        messagebox.showinfo("Clicker","Все горячие клавиши сняты.")
     def keyname(self,k):return k.char.upper() if isinstance(k,keyboard.KeyCode) and k.char else str(k).replace("Key.","").upper()
     def key_down(self,k):
         n=self.keyname(k)
@@ -243,8 +359,8 @@ class App:
             x=self.capture
             self.capture=None; self.capture_keys=set()
             value="+".join(sorted(chosen))
-            self.r.after(0,lambda:self.binds[x].set(value))
-            if x=="stop": self.r.after(0,lambda:self.stop_bind_btn.configure(text=("Stop hotkey: " if self.data.get("language")=="English" else "Стоп-бинд: ")+value))
+            self.r.after(0,lambda:self.validate_bind(x,value))
+            if x=="stop": self.r.after(0,lambda:self.stop_bind_btn.configure(text=("Стоп-бинд: "+value)))
         self.pressed.discard(n)
         if self.recording:self.add("ku",{"key":n})
     def bound(self,id):
@@ -328,7 +444,7 @@ class App:
     def clear_macro(self):
         self.events=[]; self.save_macro(); self.mstat.set("Макрос очищен")
     def update_count(self):
-        self.count.config(text=f"Событий: {len(self.events)}")
+        self.count.config(text=f"В текущем макросе: {len(self.events)} действий")
         if hasattr(self,"event_list"):
             self.event_list.delete(0,"end")
             for i,e in enumerate(self.events):
@@ -484,7 +600,7 @@ class App:
     def apply_preferences(self):
         # Apply a complete light/dark palette to every Tk widget.
         light = self.data.get("theme","Тёмная") == "Светлая"
-        bg, panel, fg, muted, entrybg = ("#f2f2f2","#ffffff","#111111","#555555","#ffffff") if light else ("#080808","#151515","#ffffff","#aaaaaa","#080808")
+        bg, panel, fg, muted, entrybg = ("#edf4f8","#ffffff","#152633","#536b79","#ffffff") if light else ("#101820","#1b2b38","#f4f8fb","#b7cbd7","#0c151c")
         self.r.configure(bg=bg)
         def walk(w):
             try:
